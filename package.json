@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "smoke:chat": "tsx scripts/smoke-chat.ts",
+    "smoke:chat-stream": "node --import tsx --test scripts/smoke-chat-stream.ts",
     "smoke:prompt": "tsx scripts/smoke-prompt.ts",
     "smoke:knowledge": "tsx scripts/smoke-knowledge.ts",
     "smoke:validator": "tsx scripts/smoke-validator.ts",

@@ -35,6 +35,8 @@ export interface ChatAttachment {
   content?: string;
 }
 
+export type AnswerStatus = 'streaming' | 'completed' | 'interrupted' | 'stopped';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -42,8 +44,7 @@ export interface ChatMessage {
   attachments: ChatAttachment[];
   tools: ToolCallState[];
   thinking?: string;
-  streaming?: boolean;
-  error?: string;
+  status?: AnswerStatus;
 }
 
 export interface Usage {

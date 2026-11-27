@@ -1,10 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ChatMessage } from '../types';
+import type { AnswerStatus, ChatMessage } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { Icon } from './Icon';
 import { faArrowDown, faCheck, faChevronDown, faCircleCheck, faCircleNotch, faCircleExclamation, faCopy } from '@fortawesome/free-solid-svg-icons';
 import { MarkdownContent } from './MarkdownContent';
 import { formatBytes, toolLabel } from '../lib/utils';
+
+const answerStatusLabels: Record<AnswerStatus, string> = {
+  streaming: '正在处理',
+  completed: '回答',
+  interrupted: '回答未完成',
+  stopped: '已停止生成',
+};
 
 function ToolStatusIcon({ status }: { status: ChatMessage['tools'][number]['status'] }) {
   if (status === 'done') return <Icon icon={faCircleCheck} />;
@@ -15,16 +22,22 @@ function ToolStatusIcon({ status }: { status: ChatMessage['tools'][number]['stat
 function ToolFlow({ message }: { message: ChatMessage }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const hasFlow = Boolean(message.tools.length || message.thinking);
+  const answerStatus = message.status ?? 'completed';
+  const streaming = answerStatus === 'streaming';
   useEffect(() => {
-    if (detailsRef.current) detailsRef.current.open = Boolean(message.streaming);
-  }, [message.streaming, hasFlow]);
+    if (detailsRef.current) detailsRef.current.open = streaming;
+  }, [streaming, hasFlow]);
   if (!hasFlow) return null;
 
   const running = message.tools.find((tool) => tool.status === 'running');
   const completed = message.tools.filter((tool) => tool.status === 'done').length;
   const interrupted = message.tools.some((tool) => tool.status === 'interrupted');
-  const status = message.error ? 'interrupted' : running ? 'running' : message.streaming ? 'running' : interrupted ? 'interrupted' : 'done';
-  const title = message.error ? '回答未完成' : running ? `正在${toolLabel(running.name)}` : message.streaming ? '正在整理回答' : interrupted ? '执行已结束' : '执行完成';
+  const endedEarly = answerStatus === 'interrupted' || answerStatus === 'stopped';
+  const status = streaming ? 'running' : endedEarly || interrupted ? 'interrupted' : 'done';
+  const title = endedEarly ? answerStatusLabels[answerStatus]
+    : running ? `正在${toolLabel(running.name)}`
+    : streaming ? '正在整理回答'
+    : interrupted ? '执行已结束' : '执行完成';
 
   return <details className={`agent-flow ${status}`} ref={detailsRef}>
     <summary className="agent-flow-summary">
@@ -107,14 +120,14 @@ export function MessageList({ messages }: { messages: ChatMessage[] }) {
         {messages.map((message) => <div className={`message-row ${message.role}`} key={message.id}>
           {message.role === 'assistant' && <div className="avatar"><BrandIcon size={30} /></div>}
           <div className="message-stack">
-            {message.role === 'assistant' && <div className="message-author">Rime Agent <span>{message.error ? '未完成' : message.streaming ? '正在处理' : '回答'}</span></div>}
+            {message.role === 'assistant' && <div className="message-author">Rime Agent <span>{answerStatusLabels[message.status ?? 'completed']}</span></div>}
             <div className="message-bubble">
               {message.role === 'assistant' && <ToolFlow message={message} />}
-              {message.text && (message.role === 'assistant' ? <MarkdownContent text={message.text} streaming={message.streaming} /> : <p>{message.text}</p>)}
-              {message.streaming && !message.text && <div className="typing" aria-label="正在生成回答"><span /><span /><span /></div>}
-              {message.role === 'assistant' && !message.streaming && !message.text && <p className="empty-answer">本次未生成回答，可补充问题后重新发送。</p>}
+              {message.text && (message.role === 'assistant' ? <MarkdownContent text={message.text} status={message.status ?? 'completed'} /> : <p>{message.text}</p>)}
+              {message.status === 'streaming' && !message.text && <div className="typing" aria-label="正在生成回答"><span /><span /><span /></div>}
+              {message.role === 'assistant' && message.status !== 'streaming' && !message.text && <p className="empty-answer">本次未生成回答，可补充问题后重新发送。</p>}
             </div>
-            {message.role === 'assistant' && !message.streaming && message.text && <AnswerActions text={message.text} />}
+            {message.role === 'assistant' && message.status === 'completed' && message.text && <AnswerActions text={message.text} />}
             {message.attachments.length > 0 && <div className="message-attachments">{message.attachments.map((attachment, index) => <div className="attachment-card" key={`${attachment.name}-${index}`}>
               {attachment.preview ? <img src={attachment.preview} alt={attachment.name} /> : <b>{attachment.name.toLowerCase().endsWith('.lua') ? 'LUA' : 'YAML'}</b>}
               <span>{attachment.name}<small>{attachment.size ? formatBytes(attachment.size) : ''}</small></span>

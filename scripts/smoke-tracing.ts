@@ -244,7 +244,7 @@ function assertLlmSpan(span: RecordedSpan, prompt: number, completion: number) {
   assert.ok(span.attributes['output.value'], `${span.name}: missing output`);
 }
 
-for (const outcome of ['success', 'error', 'abort', 'no-tracer'] as const) {
+for (const outcome of ['success', 'error', 'interrupted', 'abort', 'no-tracer'] as const) {
   const stub = installFetchStub(true);
   const tracer = outcome === 'no-tracer' ? undefined : new RecordedTracer();
   const controller = new AbortController();
@@ -257,7 +257,9 @@ for (const outcome of ['success', 'error', 'abort', 'no-tracer'] as const) {
       assert.equal(span.attributes['openinference.span.kind'], 'AGENT');
     }
 
-    if (outcome === 'error') stub.fail(new Error('synthetic streaming failure'));
+    const streamError = outcome === 'error' ? 'synthetic streaming failure'
+      : outcome === 'interrupted' ? 'terminated' : undefined;
+    if (streamError) stub.fail(new Error(streamError));
     else if (outcome === 'abort') controller.abort();
     else stub.finish();
 
@@ -269,11 +271,12 @@ for (const outcome of ['success', 'error', 'abort', 'no-tracer'] as const) {
       assert.ok(Number(span.attributes['agent.stream_event_count']) > 0);
       assert.equal(span.attributes['agent.aborted'], outcome === 'abort');
     }
-    if (outcome === 'error') {
+    if (streamError) {
       assert.equal(span!.attributes.error, true);
-      assert.match(String(span!.attributes['error.message']), /synthetic streaming failure/);
+      assert.equal(span!.attributes['error.message'], streamError);
       assert.ok(span!.attributes['error.type']);
       assert.match(text, /error_message/);
+      assert.doesNotMatch(text, /\[DONE\]/);
     } else if (outcome === 'abort') {
       assert.doesNotMatch(text, /error_message|\[DONE\]/);
     } else {

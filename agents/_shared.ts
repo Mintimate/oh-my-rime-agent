@@ -38,36 +38,38 @@ export function createSSEResponse(
   signal?: AbortSignal,
 ): Response {
   const encoder = new TextEncoder();
+  let cancelled = false;
+  let heartbeat: ReturnType<typeof setInterval>;
   const readableStream = new ReadableStream({
     async start(controller) {
-      const heartbeat = setInterval(() => {
-        try {
+      heartbeat = setInterval(() => {
+        if (!signal?.aborted && !cancelled) {
           controller.enqueue(encoder.encode(sseEvent({ type: 'ping', ts: Date.now() })));
-        } catch {
-          clearInterval(heartbeat);
         }
       }, 5_000);
 
       try {
         for await (const chunk of generator(signal)) {
-          if (signal?.aborted) break;
+          if (signal?.aborted || cancelled) break;
           controller.enqueue(encoder.encode(chunk));
         }
+        if (!signal?.aborted && !cancelled) {
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        }
       } catch (error) {
-        const err = error as Error;
-        if (!signal?.aborted && err.name !== 'AbortError' && !err.message?.includes('terminated')) {
-          controller.enqueue(encoder.encode(sseEvent({ type: 'error_message', content: err.message })));
+        if (!signal?.aborted && !cancelled) {
+          const content = error instanceof Error ? error.message : String(error);
+          controller.enqueue(encoder.encode(sseEvent({ type: 'error_message', content })));
         }
       } finally {
         clearInterval(heartbeat);
-        if (!signal?.aborted) {
-          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-        }
-        controller.close();
+        if (!cancelled) controller.close();
       }
     },
     cancel() {
-      // The platform signal handles client disconnect propagation.
+      // The platform signal separately cancels the upstream model call.
+      cancelled = true;
+      clearInterval(heartbeat);
     },
   });
 

@@ -216,10 +216,8 @@ export async function onRequest(context: any) {
         const tools = getAgentTools(context, knowledge, env, signal);
         yield* runFinalAgentAnswer(env, systemPrompt, userInput, pastedImages, tools, context.sandbox, conversationId, tracer, signal, context);
       } catch (error) {
-        const err = error as Error;
-        if (err.name === 'AbortError' || signal?.aborted || err.message?.includes('terminated')) return;
-        logger.error(err);
-        yield sseEvent({ type: 'error_message', content: err.message });
+        if (!signal?.aborted) logger.error(error);
+        throw error;
       }
     },
     signal,
@@ -494,7 +492,7 @@ async function* runFinalAgentAnswer(
       });
     }
   } catch (error) {
-    if (!signal?.aborted && (error as Error)?.name !== 'AbortError') {
+    if (!signal?.aborted) {
       recordTraceError(runSpan, error);
     }
     throw error;

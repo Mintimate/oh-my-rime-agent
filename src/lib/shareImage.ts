@@ -188,7 +188,9 @@ export async function createShareImage(messages: ChatMessage[], client: string, 
   layout.messages.forEach((message, index) => {
     const user = message.role === 'user'; const w = user ? 820 : 950; const x = user ? 1128 - w : 72;
     roundRect(ctx, x, y, w, message.height, 20, user ? p.user : p.agent, user ? p.userBorder : p.agentBorder);
-    ctx.fillStyle = user ? p.userLabel : p.agentLabel; ctx.font = '800 15px ui-monospace, Menlo, monospace'; ctx.fillText(user ? 'YOU' : 'OH-MY-RIME AGENT', x + 28, y + 34);
+    const label = user ? 'YOU' : message.status === 'interrupted' ? 'OH-MY-RIME AGENT · 回答未完成'
+      : message.status === 'stopped' ? 'OH-MY-RIME AGENT · 已停止生成' : 'OH-MY-RIME AGENT';
+    ctx.fillStyle = user ? p.userLabel : p.agentLabel; ctx.font = '800 15px ui-monospace, Menlo, monospace'; ctx.fillText(label, x + 28, y + 34);
     ctx.textAlign = 'right'; ctx.fillStyle = p.muted; ctx.fillText(String(index + 1).padStart(2, '0'), x + w - 28, y + 34); ctx.textAlign = 'left';
     let cursor = y + 64;
     if (message.tools.length) { drawTools(ctx, message.tools, x + 22, cursor, w - 44, message.toolHeight - 20, p); cursor += message.toolHeight; }

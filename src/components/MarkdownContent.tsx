@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { faCopy, faCheck, faDownload } from '@fortawesome/free-solid-svg-icons';
+import type { AnswerStatus } from '../types';
 
 interface MarkdownBlock {
   type: 'text' | 'code';
@@ -73,16 +74,20 @@ function Prose({ value }: { value: string }) {
   })}</>;
 }
 
-function CodeBlock({ language, value, complete, streaming, index }: { language: string; value: string; complete: boolean; streaming: boolean; index: number }) {
+function CodeBlock({ language, value, complete, status, index }: { language: string; value: string; complete: boolean; status: AnswerStatus; index: number }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const extension = /^(ya?ml|lua)$/i.test(language) ? language.toLowerCase() === 'lua' ? 'lua' : 'yaml' : null;
-  const pending = !complete || streaming;
+  const canExport = complete && status === 'completed';
+  const note = status === 'streaming' ? '生成中'
+    : status !== 'completed' ? '回答未完成'
+    : !complete ? '片段未完整'
+    : extension ? '配置片段' : '';
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
   async function copy() {
-    if (pending) return;
+    if (!canExport) return;
     if (timer.current) clearTimeout(timer.current);
     try {
       await navigator.clipboard.writeText(value);
@@ -96,7 +101,7 @@ function CodeBlock({ language, value, complete, streaming, index }: { language: 
   }
 
   function download() {
-    if (pending || !extension) return;
+    if (!canExport || !extension) return;
     try {
       const url = URL.createObjectURL(new Blob([value], { type: 'text/plain;charset=utf-8' }));
       const anchor = document.createElement('a');
@@ -113,12 +118,12 @@ function CodeBlock({ language, value, complete, streaming, index }: { language: 
     }
   }
 
-  return <div className={`code-block${pending ? ' code-block-pending' : ''}`}>
+  return <div className={`code-block${canExport ? '' : ' code-block-pending'}`}>
     <div className="code-toolbar">
-      <span className="code-language">{language}<small>{pending ? streaming ? '生成中' : '片段未完整' : extension ? '配置片段' : ''}</small></span>
+      <span className="code-language">{language}<small>{note}</small></span>
       <div className="code-actions">
-        {extension && <button type="button" disabled={pending} aria-label={`下载 ${extension.toUpperCase()} 配置片段`} title="保存为配置片段，使用前请确认目标文件" onClick={download}><Icon icon={faDownload} />下载</button>}
-        <button type="button" disabled={pending} aria-label={copied ? '代码已复制' : '复制代码'} onClick={copy}>{copied ? <><Icon icon={faCheck} /> 已复制</> : <><Icon icon={faCopy} /> 复制</>}</button>
+        {extension && <button type="button" disabled={!canExport} aria-label={`下载 ${extension.toUpperCase()} 配置片段`} title="保存为配置片段，使用前请确认目标文件" onClick={download}><Icon icon={faDownload} />下载</button>}
+        <button type="button" disabled={!canExport} aria-label={copied ? '代码已复制' : '复制代码'} onClick={copy}>{copied ? <><Icon icon={faCheck} /> 已复制</> : <><Icon icon={faCopy} /> 复制</>}</button>
       </div>
     </div>
     <pre><code>{value}</code></pre>
@@ -126,9 +131,9 @@ function CodeBlock({ language, value, complete, streaming, index }: { language: 
   </div>;
 }
 
-export function MarkdownContent({ text, streaming = false }: { text: string; streaming?: boolean }) {
+export function MarkdownContent({ text, status }: { text: string; status: AnswerStatus }) {
   let codeIndex = 0;
   return <div className="markdown-content">{parseBlocks(text).map((block, index) => block.type === 'code'
-    ? <CodeBlock key={index} language={block.language || 'text'} value={block.value} complete={Boolean(block.complete)} streaming={streaming} index={codeIndex++} />
+    ? <CodeBlock key={index} language={block.language || 'text'} value={block.value} complete={Boolean(block.complete)} status={status} index={codeIndex++} />
     : <Prose key={index} value={block.value} />)}</div>;
 }

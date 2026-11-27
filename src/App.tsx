@@ -6,7 +6,8 @@ import { MessageList } from './components/MessageList';
 import { ShareDialog } from './components/ShareDialog';
 import { Sidebar } from './components/Sidebar';
 import { WelcomeScreen } from './components/WelcomeScreen';
-import { CLIENTS, type ChatMessage, type ConfigFilePayload, type PastedImage, type Theme, type ThemeMode, type Usage } from './types';
+import { CLIENTS, type AnswerStatus, type ChatMessage, type ConfigFilePayload, type PastedImage, type Theme, type ThemeMode, type Usage } from './types';
+import { readChatStream } from './lib/chatStream';
 import { cleanText, createUuid } from './lib/utils';
 
 const CONVERSATION_KEY = 'rime_agent_conv_id';
@@ -55,9 +56,23 @@ export default function App() {
     const media = matchMedia('(prefers-color-scheme: dark)'); media.addEventListener('change', apply); return () => media.removeEventListener('change', apply);
   }, [themeMode]);
 
+  useEffect(() => () => {
+    activeRequest.current?.controller.abort();
+    activeRequest.current = null;
+    pendingStop.current = null;
+  }, []);
+
   const updateAssistant = useCallback((id: string, update: (message: ChatMessage) => ChatMessage) => {
     setMessages((current) => current.map((message) => message.id === id ? update(message) : message));
   }, []);
+
+  function finishAnswer(id: string, status: Exclude<AnswerStatus, 'streaming'>) {
+    updateAssistant(id, (message) => ({
+      ...message,
+      status,
+      tools: message.tools.map((tool) => tool.status === 'running' ? { ...tool, status: 'interrupted' } : tool),
+    }));
+  }
 
   async function submit() {
     // The server cancels by conversation ID, so finish the previous stop before
@@ -73,51 +88,39 @@ export default function App() {
       ...pasted.map((image) => ({ name: image.name, type: 'image' as const, size: image.size, preview: image.dataUrl })),
     ] };
     const assistantId = createUuid();
-    const assistant: ChatMessage = { id: assistantId, role: 'assistant', text: '', tools: [], attachments: [], thinking: '', streaming: true };
+    const assistant: ChatMessage = { id: assistantId, role: 'assistant', text: '', tools: [], attachments: [], thinking: '', status: 'streaming' };
     setMessages((current) => [...current, user, assistant]); setInput(''); setConfigFile(null); setImages([]); setError(''); setGenerating(true);
     const request = { id: assistantId, controller: new AbortController() };
     activeRequest.current = request;
+    let status: 'interrupted' | 'completed' = 'interrupted';
     try {
       const response = await fetch('/chat', {
         method: 'POST', signal: request.controller.signal,
         headers: { 'Content-Type': 'application/json', 'makers-conversation-id': conversationId },
         body: JSON.stringify({ message: prompt, context: clientContext(client.value), configFiles: files, pastedImages: pasted.map(({ name, type, size, dataUrl }) => ({ name, type, size, dataUrl })) }),
       });
-      if (!response.ok || !response.body) throw new Error(await response.text() || `请求失败：${response.status}`);
-      const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
-      while (true) {
-        const { done, value } = await reader.read(); if (done) break;
-        if (activeRequest.current !== request) break;
-        buffer += decoder.decode(value, { stream: true }); const lines = buffer.split('\n'); buffer = lines.pop() || '';
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue; const raw = line.slice(6); if (raw === '[DONE]') continue;
-          const event = JSON.parse(raw);
-          if (event.type === 'thinking') updateAssistant(assistantId, (message) => ({ ...message, thinking: `${message.thinking || ''}${message.thinking ? '\n' : ''}${event.content}` }));
-          if (event.type === 'tool_call') updateAssistant(assistantId, (message) => ({ ...message, tools: [...message.tools, { name: String(event.name || 'tool'), status: 'running', summary: '' }] }));
-          if (event.type === 'tool_result') updateAssistant(assistantId, (message) => {
-            const tools = [...message.tools];
-            for (let index = tools.length - 1; index >= 0; index--) if (tools[index].name === String(event.name) && tools[index].status === 'running') { tools[index] = { ...tools[index], status: 'done', summary: cleanText(event.content).slice(0, 120) }; break; }
-            return { ...message, tools };
-          });
-          if (event.type === 'ai_response') updateAssistant(assistantId, (message) => ({ ...message, text: message.text + String(event.content || '') }));
-          if (event.type === 'usage') setUsage({ input: event.input_tokens ?? 0, output: event.output_tokens ?? 0, total: event.total_tokens ?? 0 });
-          if (event.type === 'error_message') {
-            const message = String(event.content || 'Agent 请求失败');
-            setError(message);
-            updateAssistant(assistantId, (current) => ({ ...current, error: message }));
-          }
-        }
-      }
+      await readChatStream(response, request.controller.signal, (event) => {
+        if (activeRequest.current !== request) return;
+        if (event.type === 'thinking') updateAssistant(assistantId, (message) => ({ ...message, thinking: `${message.thinking || ''}${message.thinking ? '\n' : ''}${event.content}` }));
+        if (event.type === 'tool_call') updateAssistant(assistantId, (message) => ({ ...message, tools: [...message.tools, { name: String(event.name || 'tool'), status: 'running', summary: '' }] }));
+        if (event.type === 'tool_result') updateAssistant(assistantId, (message) => {
+          const tools = [...message.tools];
+          for (let index = tools.length - 1; index >= 0; index--) if (tools[index].name === String(event.name) && tools[index].status === 'running') { tools[index] = { ...tools[index], status: 'done', summary: cleanText(event.content).slice(0, 120) }; break; }
+          return { ...message, tools };
+        });
+        if (event.type === 'ai_response') updateAssistant(assistantId, (message) => ({ ...message, text: message.text + String(event.content || '') }));
+        if (event.type === 'usage') setUsage({ input: event.input_tokens ?? 0, output: event.output_tokens ?? 0, total: event.total_tokens ?? 0 });
+      });
+      status = 'completed';
     } catch (reason) {
-      if (activeRequest.current === request && (reason as Error).name !== 'AbortError') {
-        const message = (reason as Error).message || '网络连接或 Agent 端点故障。';
+      if (activeRequest.current === request && !request.controller.signal.aborted) {
+        const message = reason instanceof Error ? reason.message : '连接 Agent 失败，请重试。';
         setError(message);
-        updateAssistant(assistantId, (current) => ({ ...current, error: message }));
       }
     } finally {
-      updateAssistant(assistantId, (message) => ({ ...message, streaming: false, tools: message.tools.map((tool) => tool.status === 'running' ? { ...tool, status: 'interrupted' } : tool) }));
       if (activeRequest.current === request) {
         activeRequest.current = null;
+        finishAnswer(assistantId, status);
         setGenerating(false);
       }
     }
@@ -126,8 +129,9 @@ export default function App() {
   async function stop() {
     const request = activeRequest.current;
     if (!request) return;
-    request.controller.abort();
     activeRequest.current = null;
+    request.controller.abort();
+    finishAnswer(request.id, 'stopped');
     setGenerating(false);
     setStopping(true);
     const stopping = fetch('/stop', {
