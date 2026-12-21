@@ -48,6 +48,25 @@ class TagDeploy(unittest.TestCase):
         return subprocess.run(['sh', '.cnb/deploy.sh', step], cwd=ROOT,
                               env={**self.env, **env}, text=True, capture_output=True, timeout=10)
 
+    def test_release_tags(self):
+        self.stub('docker', '''
+            case "$1" in
+              run) echo test-container ;;
+              tag|push) echo "$*" ;;
+            esac
+        ''')
+        repo = self.env['CNB_DOCKER_REGISTRY'] + '/' + self.env['CNB_REPO_SLUG_LOWERCASE']
+        for version in ('1.2.3', '1.2.3-rc.1'):
+            with self.subTest(version=version):
+                env = {**self.env, 'CNB_EVENT': 'tag_push', 'CNB_BRANCH': 'v' + version}
+                result = subprocess.run(['sh', '.cnb/release.sh'], cwd=ROOT, env=env,
+                                        text=True, capture_output=True, timeout=10, check=True)
+                commands = [line for line in result.stdout.splitlines() if line.startswith(('tag ', 'push '))]
+                expected = [f'push {repo}:{version}']
+                if version == '1.2.3':
+                    expected.extend([f'tag {repo}:{version} {repo}:latest', f'push {repo}:latest'])
+                self.assertEqual(commands, expected)
+
     def test_production_is_manual_and_scoped(self):
         ci = yaml.safe_load((ROOT / '.cnb.yml').read_text())
         target, = yaml.safe_load((ROOT / '.cnb/tag_deploy.yml').read_text())['environments']

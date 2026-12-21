@@ -36,8 +36,8 @@ curl -N http://127.0.0.1:9001/chat \
 
 | 操作 | 结果 |
 | --- | --- |
-| 推送 `vX.Y.Z-rc.N` | 生成候选版镜像和提交标签，生产部署会拒绝候选版 |
-| 推送 `vX.Y.Z` | 生成 `X.Y.Z`、`sha-<commit>` 和 `latest` 镜像标签，线上保持原版本 |
+| 推送 `vX.Y.Z-rc.N` | 仅发布 `X.Y.Z-rc.N`，保留现有 `latest`，生产部署会拒绝候选版 |
+| 推送 `vX.Y.Z` | 发布 `X.Y.Z` 并更新 `latest`，线上保持原版本 |
 | 选中已构建的正式 Tag，点击「部署」并选择 `production` | 校验镜像后，按摘要更新 `oh-my-rime-agent` 项目的 `agent` 服务 |
 
 1. 将变更合入主干，给包含 `.cnb/tag_deploy.yml` 和部署流水线的提交打新的正式 Tag。CNB 读取该 Tag 的代码，已有旧 Tag 不会补上部署配置。不要移动或覆盖旧 Tag。
