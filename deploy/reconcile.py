@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import time
@@ -48,8 +49,10 @@ def configure():
         return
     names = {'AI_GATEWAY_API_KEY', 'AI_GATEWAY_MODEL', 'AI_GATEWAY_BASE_URL',
              'CNB_KNOWLEDGE_BASE_URL', 'CNB_KNOWLEDGE_BASE_TOKEN', 'ENABLE_MODEL_TOOLS'}
+    if supplied.is_symlink() or not supplied.is_file():
+        raise RuntimeError('invalid runtime env file')
     lines = [line for line in supplied.read_text().splitlines() if line.partition('=')[0] in names]
-    if {line.partition('=')[0] for line in lines} != names:
+    if len(lines) != len(names) or {line.partition('=')[0] for line in lines if line.partition('=')[2].strip()} != names:
         raise RuntimeError('missing model or knowledge base settings')
     sandbox = yaml.safe_load(Path('/opt/dify-sandbox/config.yaml').read_text())
     key = sandbox['app']['key']
@@ -63,7 +66,9 @@ def configure():
 
 def start(text, expected):
     atomic_write(CONFIG, text)
-    docker('compose', '-f', str(CONFIG), 'up', '-d', '--pull', 'never', 'agent')
+    # The secret is mounted as a file. Recreate even for config-only updates
+    # so an atomic replacement does not leave the old inode mounted.
+    docker('compose', '-f', str(CONFIG), 'up', '-d', '--pull', 'never', '--force-recreate', 'agent')
     for _ in range(30):
         try:
             with urlopen(HEALTH, timeout=3) as response:
@@ -79,9 +84,12 @@ def start(text, expected):
 
 
 def reconcile():
-    os.umask(0o077)
-    lock = (ROOT / 'deploy.lock').open('w')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (ROOT / 'deploy.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deploy()
+
+
+def deploy():
     docker('network', 'inspect', 'dify-sandbox_local', '-f', '{{.Name}}')
     docker('pull', '--quiet', REPO + ':latest')
     info = json.loads(docker('image', 'inspect', REPO + ':latest'))[0]
@@ -100,7 +108,8 @@ def reconcile():
         old_image = yaml.safe_load(previous)['services']['agent']['image']
         if not old_image.startswith(REPO + '@sha256:'):
             raise RuntimeError('refusing to overwrite an unmanaged image')
-        if old_image == digest and current and not (ROOT / 'agent-runtime.env').exists():
+        running = current and docker('inspect', current, '-f', '{{.State.Running}} {{.Image}}') == 'true ' + info['Id']
+        if old_image == digest and running and not (ROOT / 'agent-runtime.env').exists():
             print('Already deployed', release)
             return
         old_release = docker('image', 'inspect', old_image, '-f',
@@ -121,6 +130,9 @@ def reconcile():
     if previous:
         atomic_write(ROOT / 'previous.yml', previous)
     previous_env = SECRETS.read_text() if SECRETS.exists() else None
+    if not previous:
+        with socket.socket() as check:
+            check.bind(('127.0.0.1', 9001))
     configure()
     try:
         start(candidate, release)
@@ -140,4 +152,5 @@ def reconcile():
 
 
 if __name__ == '__main__':
+    os.umask(0o077)
     reconcile()
