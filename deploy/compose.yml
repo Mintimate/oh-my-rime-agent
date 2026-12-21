@@ -11,15 +11,15 @@ services:
       - /tmp:size=16m,nosuid,nodev,noexec
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    ports:
-      - "127.0.0.1:9001:9001"
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 96
+    env_file:
+      - .env
     volumes:
-      - /etc/oh-my-rime-agent/agent.env:/run/secrets/agent.env:ro
-      - /srv/oh-my-rime-agent/data:/data
-    networks: [nexus-net]
+      - ./data:/data
+    networks:
+      - nexus-net
 networks:
   nexus-net:
     external: true

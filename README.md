@@ -46,10 +46,10 @@ git push origin v0.1.0
 
 在与沙箱同机的中控上使用 iSrvd 计划任务，依赖 Docker Compose v2 或更新版本、Python 3、PyYAML 和 flock。在宿主机创建名为 `nexus-net` 的用户自定义 Bridge 网络，并在 Caddy 和沙箱代理各自的 Compose 中声明该外部网络。Dify 执行容器只连接沙箱内部网络。
 
-Agent 通过 `http://dify-sandbox-local:8194` 调用沙箱。Caddy 的上游使用 `oh-my-rime-agent:9001`，宿主机仅在 `127.0.0.1:9001` 发布健康检查和维护入口。更新宿主机部署模板和脚本时，需同时更新 iSrvd 任务中对应的 SHA-256 校验值。
+Agent 通过 `http://dify-sandbox-local:8194` 调用沙箱。Caddy 的上游使用 `oh-my-rime-agent:9001`，健康检查在容器内执行。无需向宿主机发布 9001。更新宿主机部署模板和脚本时，需同时更新 iSrvd 任务中对应的 SHA-256 校验值。
 
 1. 在仅管理员可写的 `/srv/isrvd/omr-agent-deploy` 放置本仓库 `deploy/compose.yml` 和 `deploy/reconcile.py`。部署脚本是受信任的宿主机代码，改动后需审核并单独更新。
-2. 首次将六个模型与知识库配置放入该目录的 `agent-runtime.env`，每行写一个 KEY=VALUE。脚本从本机 `/opt/dify-sandbox/config.yaml` 读取沙箱密钥，生成受保护的 `/etc/oh-my-rime-agent/agent.env`，完成后清除导入文件。不要把密钥粘贴进任务脚本。修改配置后再次导入即可。
+2. 首次将六个模型与知识库配置放入该目录的 `agent-runtime.env`，每行写一个 KEY=VALUE。脚本从本机 `/opt/dify-sandbox/config.yaml` 读取沙箱密钥，生成项目目录下的 `.env`（0600），完成后清除导入文件。也可以在 iSrvd 的项目编辑器中维护完整的八项配置并重建。Compose 使用 `env_file: .env` 注入运行环境。能查看容器详情的管理员可能看到变量值，请限制面板和 Docker 的访问权限。
 3. 创建 iSrvd Shell 任务，执行 `python3 /srv/isrvd/omr-agent-deploy/reconcile.py`，首次手动运行，之后每 5 分钟检查一次。主控不向 CNB 发放管理令牌。仅拉取更高的正式版，按镜像摘要更新 `/srv/isrvd/container/oh-my-rime-agent/compose.yml`。项目通过 Compose 标签在 iSrvd 内管理。
-4. SQLite 数据挂载到 `/srv/oh-my-rime-agent/data`。只绑定 `127.0.0.1:9001`。公网接入前应配置 HTTPS、访问控制和限流。既有文档站继续使用原地址，切流时再更新 AGENT_BASE_URL。
-5. 检查 `curl -f http://127.0.0.1:9001/health` 和 `docker exec oh-my-rime-agent node --env-file=/run/secrets/agent.env build/check-sandbox.mjs`。升级后健康或沙箱检查失败会尝试恢复上一镜像，数据库不随镜像回退。发生故障先暂停任务，核对日志和上一个摘要。确认修复后再清除 failed-digest 或发布更高版本。
+4. `./data:/data` 对应 `/srv/isrvd/container/oh-my-rime-agent/data`。脚本在部署前创建目录并设置属主为 10001:10001。首次直接用 iSrvd 部署时需要提前创建该目录。迁移旧版时先暂停写入，用 SQLite 备份接口将 `/srv/oh-my-rime-agent/data/agent.sqlite` 连同已提交的 WAL 事务迁入新目录，检查数据库完整性和属主后再重建。公网接入前应配置 HTTPS、访问控制和限流。
+5. 用 `docker inspect -f '{{.State.Health.Status}}' oh-my-rime-agent` 和 `docker exec oh-my-rime-agent node build/check-sandbox.mjs` 检查状态。面板创建的容器可能无法被 Compose CLI 识别。升级时脚本会先停止并保留这类旧容器，单独启动新容器，验证通过后再移除旧容器。升级失败会尝试恢复旧版，数据库不随镜像回退。核对日志、修复故障后再清除 `failed-digest` 或发布更高版本。

@@ -5,22 +5,23 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import tempfile
 import time
-from urllib.request import urlopen
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = Path('/srv/isrvd/container/oh-my-rime-agent')
 CONFIG = PROJECT / 'compose.yml'
-SECRETS = Path('/etc/oh-my-rime-agent/agent.env')
-DATA = Path('/srv/oh-my-rime-agent/data')
+SECRETS = PROJECT / '.env'
+DATA = PROJECT / 'data'
+LEGACY_DB = Path('/srv/oh-my-rime-agent/data/agent.sqlite')
 REPO = 'docker.cnb.cool/mintimate/rime/oh-my-rime-agent'
 CONTAINER = 'oh-my-rime-agent'
-HEALTH = 'http://127.0.0.1:9001/health'
+HEALTH = """fetch('http://127.0.0.1:9001/health', {signal: AbortSignal.timeout(3000)})
+    .then(async r => { if (!r.ok) process.exit(1); console.log(await r.text()) })
+    .catch(() => process.exit(1))"""
 
 
 def docker(*args):
@@ -33,10 +34,9 @@ def version(label):
     return tuple(map(int, label.split('.')))
 
 
-def atomic_write(path, text, uid=0):
+def atomic_write(path, text):
     with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as f:
         f.write(text)
-        os.fchown(f.fileno(), uid, uid)
     os.replace(f.name, path)
 
 
@@ -45,7 +45,7 @@ def configure():
     supplied = ROOT / 'agent-runtime.env'
     if not supplied.exists():
         if not SECRETS.is_file():
-            raise RuntimeError('missing agent-runtime.env')
+            raise RuntimeError('missing project .env or agent-runtime.env')
         return
     names = {'AI_GATEWAY_API_KEY', 'AI_GATEWAY_MODEL', 'AI_GATEWAY_BASE_URL',
              'CNB_KNOWLEDGE_BASE_URL', 'CNB_KNOWLEDGE_BASE_TOKEN', 'ENABLE_MODEL_TOOLS'}
@@ -59,28 +59,53 @@ def configure():
     if not re.fullmatch('[0-9a-f]{64}', key) or sandbox['enable_network']:
         raise RuntimeError('expected a private, network-disabled sandbox')
     lines.extend(['SANDBOX_BASE_URL=http://dify-sandbox-local:8194', 'SANDBOX_API_KEY=' + key])
-    SECRETS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    atomic_write(SECRETS, '\n'.join(lines) + '\n', 10001)
+    atomic_write(SECRETS, '\n'.join(lines) + '\n')
     supplied.unlink()
 
 
-def start(text, expected):
-    atomic_write(CONFIG, text)
-    # The secret is mounted as a file. Recreate even for config-only updates
-    # so an atomic replacement does not leave the old inode mounted.
-    docker('compose', '-f', str(CONFIG), 'up', '-d', '--pull', 'never', '--force-recreate', 'agent')
-    for _ in range(30):
+def check(expected, attempts=1, sandbox=False):
+    for attempt in range(attempts):
         try:
-            with urlopen(HEALTH, timeout=3) as response:
-                live = json.load(response)
-            if live['status'] == 'ok' and live['version'] == expected:
-                print(docker('exec', CONTAINER, 'node', '--env-file=/run/secrets/agent.env',
-                             'build/check-sandbox.mjs'))
-                return
-        except (OSError, ValueError, KeyError):
-            pass
-        time.sleep(1)
+            live = json.loads(docker('exec', CONTAINER, 'node', '-e', HEALTH))
+        except (subprocess.CalledProcessError, ValueError):
+            live = {}
+        if live.get('status') == 'ok' and live.get('version') == expected:
+            if sandbox:
+                print(docker('exec', CONTAINER, 'node', 'build/check-sandbox.mjs'))
+            return
+        if attempt + 1 < attempts:
+            time.sleep(1)
     raise RuntimeError('health check failed')
+
+
+def compose(*args):
+    return docker('compose', '-f', str(CONFIG), *args)
+
+
+def start(text, expected, parked=False):
+    atomic_write(CONFIG, text)
+    if parked:
+        # Compose up can start every container with the same service label,
+        # including the stopped backup. Only start the new SQLite writer.
+        compose('create', '--pull', 'never', '--force-recreate', 'agent')
+        docker('start', CONTAINER)
+    else:
+        compose('up', '-d', '--pull', 'never', '--force-recreate', 'agent')
+    check(expected, attempts=30, sandbox=True)
+
+
+def park_panel_container(current):
+    # iSrvd sets project/service labels but omits the CLI config-hash.
+    # If Compose can't see the old container, keep it stopped for rollback.
+    if not current or current in compose('ps', '--all', '-q', 'agent').splitlines():
+        return False
+    docker('stop', current)
+    try:
+        docker('rename', current, CONTAINER + '-rollback-' + current[:12])
+    except Exception:
+        docker('start', current)
+        raise
+    return True
 
 
 def reconcile():
@@ -90,6 +115,8 @@ def reconcile():
 
 
 def deploy():
+    if any(path.resolve() != path for path in (PROJECT, CONFIG, DATA, SECRETS)):
+        raise RuntimeError('project paths must not be symlinks')
     docker('network', 'inspect', 'nexus-net', '-f', '{{.Name}}')
     docker('pull', '--quiet', REPO + ':latest')
     info = json.loads(docker('image', 'inspect', REPO + ':latest'))[0]
@@ -100,16 +127,17 @@ def deploy():
     if failure.exists() and failure.read_text().strip() == digest and not (ROOT / 'agent-runtime.env').exists():
         raise RuntimeError('failed digest quarantined, fix configuration before retrying')
     previous = CONFIG.read_text() if CONFIG.exists() else None
-    current = docker('ps', '-a', '--filter', 'name=^/' + CONTAINER + '$', '--format', '{{.ID}}')
+    current = docker('ps', '-a', '--no-trunc', '--filter', 'name=^/' + CONTAINER + '$', '--format', '{{.ID}}')
     if current and (not previous or docker('inspect', current, '-f',
-        '{{index .Config.Labels "com.docker.compose.project"}}') != CONTAINER):
+        '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}') != CONTAINER + ' agent'):
         raise RuntimeError('unmanaged container name conflict')
     if previous:
         old_image = yaml.safe_load(previous)['services']['agent']['image']
         if not old_image.startswith(REPO + '@sha256:'):
             raise RuntimeError('refusing to overwrite an unmanaged image')
-        running = current and docker('inspect', current, '-f', '{{.State.Running}} {{.Image}}') == 'true ' + info['Id']
+        running = current and docker('inspect', current, '-f', '{{.State.Status}} {{.Image}}') == 'running ' + info['Id']
         if old_image == digest and running and not (ROOT / 'agent-runtime.env').exists():
+            check(release, attempts=3)
             print('Already deployed', release)
             return
         old_release = docker('image', 'inspect', old_image, '-f',
@@ -121,8 +149,10 @@ def deploy():
         raise RuntimeError('existing project without managed compose.yml')
 
     PROJECT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if LEGACY_DB.exists() and not (DATA / 'agent.sqlite').is_file():
+        raise RuntimeError('migrate the legacy SQLite database to the project data directory first')
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chown(DATA, 10001, 10001)
+    os.chown(DATA, 10001, 10001, follow_symlinks=False)
     template = (ROOT / 'compose.yml').read_text()
     if template.count(REPO + ':latest') != 1:
         raise RuntimeError('invalid image template')
@@ -130,23 +160,37 @@ def deploy():
     if previous:
         atomic_write(ROOT / 'previous.yml', previous)
     previous_env = SECRETS.read_text() if SECRETS.exists() else None
-    if not previous:
-        with socket.socket() as check:
-            check.bind(('127.0.0.1', 9001))
     configure()
+    parked = False
     try:
-        start(candidate, release)
+        docker('compose', '--project-directory', str(PROJECT), '-f', str(ROOT / 'compose.yml'), 'config', '-q')
+        parked = park_panel_container(current)
+    except Exception:
+        if previous_env is not None:
+            atomic_write(SECRETS, previous_env)
+        raise
+    try:
+        start(candidate, release, parked=parked)
     except Exception:
         atomic_write(failure, digest + '\n')
         if previous:
-            if previous_env:
-                atomic_write(SECRETS, previous_env, 10001)
-            start(previous, old_release)
+            if previous_env is not None:
+                atomic_write(SECRETS, previous_env)
+            if parked:
+                compose('rm', '-s', '-f', 'agent')
+                atomic_write(CONFIG, previous)
+                docker('rename', current, CONTAINER)
+                docker('start', current)
+                check(old_release, attempts=30, sandbox=True)
+            else:
+                start(previous, old_release)
             print('Rolled back to', old_release)
         else:
-            docker('compose', '-f', str(CONFIG), 'rm', '-s', '-f', 'agent')
+            compose('rm', '-s', '-f', 'agent')
             CONFIG.rename(ROOT / 'failed.yml')
         raise
+    if parked:
+        docker('rm', current)
     failure.unlink(missing_ok=True)
     print('Deployed', release, digest)
 
