@@ -317,7 +317,7 @@ async function withToolTelemetry<T>(
     const output = await run();
     const durationMs = Date.now() - startedAt;
     annotateToolSpan(span, name, args, output, durationMs);
-    logger.log('tool_call', buildToolLogPayload(name, args, output, durationMs));
+    logger.log('tool_call', buildToolLogPayload(name, output, durationMs));
     return output;
   };
   return traced(options.tracer, `tool:${name}`, {
@@ -343,13 +343,11 @@ function annotateToolSpan(span: any, name: string, args: Record<string, unknown>
   }
 }
 
-function buildToolLogPayload(name: string, args: Record<string, unknown>, output: unknown, durationMs: number) {
+function buildToolLogPayload(name: string, output: unknown, durationMs: number) {
   return {
     name,
-    args: summarizeToolArgs(args),
     duration_ms: durationMs,
     output_chars: String(output).length,
-    output_preview: summarizeToolOutput(name, String(output)),
   };
 }
 
@@ -616,11 +614,12 @@ export function validateYamlSnippet(yaml: string, filename?: string): RimeValida
 
 function buildSandboxProbeCode(yaml: string): string {
   return [
+    'import json',
     'text = ' + JSON.stringify(yaml),
     'lines = text.splitlines()',
     'tabs = [i + 1 for i, line in enumerate(lines) if "\\t" in line]',
     'first = next((i + 1 for i, line in enumerate(lines) if line.strip() and not line.strip().startswith("#")), None)',
-    'print({"line_count": len(lines), "first_content_line": first, "tab_lines": tabs})',
+    'print(json.dumps({"line_count": len(lines), "first_content_line": first, "tab_lines": tabs[:20]}))',
   ].join('\n');
 }
 

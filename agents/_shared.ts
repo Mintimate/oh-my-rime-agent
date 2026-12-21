@@ -56,9 +56,9 @@ export function createSSEResponse(
         if (!signal?.aborted && !cancelled) {
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         }
-      } catch (error) {
+      } catch {
         if (!signal?.aborted && !cancelled) {
-          const content = error instanceof Error ? error.message : String(error);
+          const content = '模型服务暂时无法完成本次回答，请稍后重试。';
           controller.enqueue(encoder.encode(sseEvent({ type: 'error_message', content })));
         }
       } finally {
@@ -67,7 +67,7 @@ export function createSSEResponse(
       }
     },
     cancel() {
-      // The platform signal separately cancels the upstream model call.
+      // The request signal separately cancels the upstream model call.
       cancelled = true;
       clearInterval(heartbeat);
     },

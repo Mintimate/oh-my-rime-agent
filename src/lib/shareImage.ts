@@ -179,7 +179,7 @@ export async function createShareImage(messages: ChatMessage[], client: string, 
   roundRect(ctx, 38, 38, WIDTH - 76, height - 76, 30, p.canvas, p.border);
   const logo = await loadLogo(); if (logo) ctx.drawImage(logo, 72, 70, 64, 64);
   ctx.fillStyle = p.heading; ctx.font = '800 34px system-ui, sans-serif'; ctx.fillText('oh-my-rime 配置会话', 158, 104);
-  ctx.fillStyle = p.muted; ctx.font = '600 15px ui-monospace, Menlo, monospace'; ctx.fillText('RIME CONFIGURATION ASSISTANT · EDGEONE MAKERS', 158, 131);
+  ctx.fillStyle = p.muted; ctx.font = '600 15px ui-monospace, Menlo, monospace'; ctx.fillText('RIME CONFIGURATION ASSISTANT · OH MY RIME', 158, 131);
   ctx.textAlign = 'right'; ctx.fillStyle = p.heading; ctx.font = '600 17px system-ui, sans-serif'; ctx.fillText(new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date()), 1120, 98);
   ctx.fillStyle = p.muted; ctx.font = '500 14px ui-monospace, Menlo, monospace'; ctx.fillText(`${messages.length} 条消息 · ${client}`, 1120, 126); ctx.textAlign = 'left';
   ctx.strokeStyle = p.line; ctx.beginPath(); ctx.moveTo(72, 166); ctx.lineTo(1128, 166); ctx.stroke();

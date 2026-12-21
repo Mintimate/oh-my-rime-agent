@@ -1,5 +1,6 @@
 .sync-to-github: &sync-to-github
-  - name: 同步到 GitHub
+  - &sync-job
+    name: 同步到 GitHub
     imports:
       - https://cnb.cool/Mintimate/secret/-/blob/main/SyncToGitHub.yml
     stages:
@@ -15,3 +16,14 @@
 $:
   push: *sync-to-github
   tag_push: *sync-to-github
+
+# Only version tags build images. CNB matches v* before the $ fallback.
+"v*":
+  tag_push:
+    - *sync-job
+    - name: Agent 镜像发布
+      services:
+        - docker
+      stages:
+        - name: 构建、测试并推送镜像
+          script: sh .cnb/release.sh

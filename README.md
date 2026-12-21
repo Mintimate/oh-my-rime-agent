@@ -1,100 +1,53 @@
 # oh-my-rime Agent
 
-EdgeOne Makers 托管 Agent，用于辅助用户编辑 Rime 和 [oh-my-rime](https://github.com/Mintimate/oh-my-rime) 配置。
+React 前端和 OpenAI Agents SDK 由同一个 Node.js 24 服务提供。服务检索 CNB 文档、生成 Rime 补丁，调用私有 Dify Sandbox 做 YAML 行号及缩进检查。无需安装 Dify 全套平台。
 
-## Endpoints
+## 本地开发
 
-- `POST /chat`: SSE 对话端点。请求头必须带 `makers-conversation-id`。
-- `POST /stop`: 取消正在运行的会话。不要带 `makers-conversation-id` 请求头，只在 body 中传 `conversation_id`。
+复制 `.env.example` 为 `.env`，填写 OpenAI 兼容网关、模型名、CNB 知识库和 Dify Sandbox 的地址及密钥。直接在沙箱宿主机调试时用 `SANDBOX_BASE_URL=http://127.0.0.1:8194`。配置保存在服务端，不能使用 `VITE_` 前缀。
 
-`/chat` SSE 会返回这些事件类型：
-
-- `thinking`: 可展示的推理摘要/决策过程
-- `tool_call`: 工具调用开始
-- `tool_result`: 工具调用结果
-- `ai_response`: 最终回答增量
-- `usage`: token 用量
-- `ping`: 心跳
-- `error_message`: 错误信息
-
-## Environment
-
-复制 `.env.example` 到 `.env`，或在 EdgeOne Makers 项目环境变量中设置：
-
-```env
-AI_GATEWAY_API_KEY=
-AI_GATEWAY_BASE_URL=https://ai-gateway.edgeone.link/v1
-AI_GATEWAY_MODEL=@makers/deepseek-v4-flash
-ENABLE_MODEL_TOOLS=false
-CNB_KNOWLEDGE_BASE_URL=
-CNB_KNOWLEDGE_BASE_TOKEN=
+```sh
+npm ci
+npm run test:offline
+npm run build:all
+node --env-file=.env build/index.mjs
 ```
 
-模型通过 [Makers 官方 API](https://pages.edgeone.ai/document/models) 调用，默认使用 `@makers/deepseek-v4-flash`。`AI_GATEWAY_API_KEY` 使用 Makers → Models → API Key 中的官方密钥；自定义网关的旧密钥不能直接用于官方端点。Makers 部署流程可以自动注入网关配置，本地开发可从已绑定项目拉取，或在 `.env` 中填写。`CNB_KNOWLEDGE_BASE_TOKEN` 仍需单独设置。
+打开 http://127.0.0.1:9001 。如需前端热更新，用两个终端分别执行 `npm run dev:server` 和 `npm run dev`。本地数据位于 `data/agent.sqlite`。
 
-分类、检索规划和最终回答均使用同一网关。保持非思考模式：DeepSeek 使用 `thinking.type=disabled`，不再发送 Qwen 专属参数；流式用量由 Agent SDK 请求并汇总。
+## 接口
 
-如果模型网关支持 OpenAI tool calling，可以将 `ENABLE_MODEL_TOOLS=true` 打开 Rime 专用工具：
+- `GET /health` 返回进程状态和镜像版本。此接口不调用模型。
+- `POST /chat` 接收 JSON，使用 `makers-conversation-id` 传递随机会话 ID。支持 message、context、configFiles 和 pastedImages。响应为 SSE，保留 thinking、tool_call、tool_result、ai_response、usage、ping 和 error_message。只有收到 `[DONE]` 才表示回答正常完成。
+- `POST /stop` 使用 JSON 字段 `conversation_id`，中止当前会话。浏览器通过 HttpOnly Cookie 隔离历史和停止操作。外部服务可配置独立的 `AGENT_SERVICE_TOKEN` 并带上 Bearer 请求头，使用随机的、已绑定用户的会话 ID。此选项提供共享服务命名空间，不能代替公网鉴权。
 
-- `search_docs`
-- `resolve_client`
-- `target_file`
-- `make_patch`
-- `check_yaml`
-- `recipe`
-
-Agent 由 `@openai/agents` 的 Runner 驱动，何时调用哪些工具由模型自主决策（详见 system prompt 中的 tool-use-policy），不再有额外的固定校验层。
-
-每次请求最多执行 6 轮模型调用，第 6 轮关闭工具、使用已有资料生成回答。预检索结果可直接作为依据；`search_docs` 仅用于补充缺失信息，最多调用 2 次，相同查询复用结果。模型仍无法收敛时会返回补充信息提示，不再仅显示 `Max turns exceeded`。可运行 `npm run smoke:agent-loop` 离线验证重复检索、最后一轮回答和异常兜底。
-
-## Local Development
-
-```bash
-npm install
-PAGES_SOURCE=skills edgeone makers dev
-```
-
-类型检查：
-
-```bash
-npm run typecheck
-```
-
-## Tracing
-
-追踪由 Makers 运行时注入的 `context.tracer` 上报。在 `edgeone makers dev` 输出的地址打开 `/agent-metrics`，或在已部署项目控制台的 Agent → Traces / Metrics 中查看，并按 `conversation_id` 筛选。
-
-- `judge_off_topic`、`plan_knowledge_queries`：直接调用模型的 LLM span，包含模型名、截断后的文本输入输出和 token 用量。
-- `openai_agents_run`：覆盖最终回答的完整流式过程，记录事件数、用量、错误和取消状态。标记为 AGENT，具体模型调用由平台自动插桩，避免重复计入 LLM 指标。
-- `knowledge_base_query`、`tool:*`：分别标记为 RETRIEVER 和 TOOL。
-
-直接运行 `smoke:chat` 等脚本不会加载 Makers 运行时，也不会注入或上报平台追踪。`npm run smoke:tracing` 使用模拟模型响应和 tracer，离线验证追踪字段以及流式结束、失败、取消时的 span 关闭行为。
-
-## Smoke Test
-
-使用 npm scripts 直接运行（无需启动 dev 服务器）：
-
-```bash
-# 对话端点冒烟测试
-npm run smoke:chat
-
-# 平台工具注入冒烟测试
-npm run smoke:tools
-```
-
-或使用 curl 对运行中的 dev 服务器测试：
-
-```bash
-curl -N http://localhost:8080/chat \
+```sh
+curl -N http://127.0.0.1:9001/chat \
   -H 'Content-Type: application/json' \
   -H "makers-conversation-id: $(uuidgen)" \
   -d '{"message":"小狼毫如何设置横向候选栏？"}'
 ```
 
-停止当前会话：
+当前单实例使用 SQLite，保留最近 10 批消息并按小时清理超过 7 天的记录。模型输入可能包含上传的配置摘要。存储卷按敏感数据保护。截图不写入会话历史。用户上传内容以字符串传入固定脚本，无任意代码执行 HTTP 接口。上游沙箱限制为 1 MiB 请求体，大于限制或执行失败时回退静态检查。
 
-```bash
-curl http://localhost:8080/stop \
-  -H 'Content-Type: application/json' \
-  -d '{"conversation_id":"<same-conversation-id>"}'
+## 发布
+
+普通 push 保留仓库同步，不部署。CNB 构建 linux/amd64 镜像并运行离线测试与容器健康检查。通过后推送到 `docker.cnb.cool/mintimate/rime/oh-my-rime-agent`。
+
+- `vX.Y.Z-rc.N` 发布试用版本和提交标签，不更新生产。
+- `vX.Y.Z` 发布正式版本、提交标签和 latest。只允许可信发布者创建版本标签，禁止覆盖已发布版本。
+
+```sh
+git tag -a v0.1.0 -m 'Release v0.1.0'
+git push origin v0.1.0
 ```
+
+## iSrvd 自动部署
+
+在与沙箱同机的中控上使用 iSrvd 计划任务，依赖 Docker Compose v2 或更新版本、Python 3、PyYAML 和 flock。先确认 Docker 外部网络 `dify-sandbox_local` 连接到 `dify-sandbox-local:8194`，执行容器继续使用自己的隔离网络。
+
+1. 在仅管理员可写的 `/srv/isrvd/omr-agent-deploy` 放置本仓库 `deploy/compose.yml` 和 `deploy/reconcile.py`。部署脚本是受信任的宿主机代码，改动后需审核并单独更新。
+2. 首次将六个模型与知识库配置放入该目录的 `agent-runtime.env`，每行写一个 KEY=VALUE。脚本从本机 `/opt/dify-sandbox/config.yaml` 读取沙箱密钥，生成受保护的 `/etc/oh-my-rime-agent/agent.env`，完成后清除导入文件。不要把密钥粘贴进任务脚本。修改配置后再次导入即可。
+3. 创建 iSrvd Shell 任务，执行 `python3 /srv/isrvd/omr-agent-deploy/reconcile.py`，首次手动运行，之后每 5 分钟检查一次。主控不向 CNB 发放管理令牌。仅拉取更高的正式版，按镜像摘要更新 `/srv/isrvd/container/oh-my-rime-agent/compose.yml`。项目通过 Compose 标签在 iSrvd 内管理。
+4. SQLite 数据挂载到 `/srv/oh-my-rime-agent/data`。只绑定 `127.0.0.1:9001`。公网接入前应配置 HTTPS、访问控制和限流。既有文档站继续使用原地址，切流时再更新 AGENT_BASE_URL。
+5. 检查 `curl -f http://127.0.0.1:9001/health` 和 `docker exec oh-my-rime-agent node --env-file=/run/secrets/agent.env build/check-sandbox.mjs`。升级后健康或沙箱检查失败会尝试恢复上一镜像，数据库不随镜像回退。发生故障先暂停任务，核对日志和上一个摘要。确认修复后再清除 failed-digest 或发布更高版本。

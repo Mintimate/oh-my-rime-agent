@@ -16,7 +16,13 @@
     "smoke:tools": "tsx scripts/smoke-tools.ts",
     "smoke:tracing": "node --import tsx scripts/smoke-tracing.ts",
     "smoke:agent-loop": "node --import tsx scripts/smoke-agent-loop.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:server": "esbuild server/index.ts server/check-sandbox.ts --bundle --platform=node --target=node24 --packages=external --format=esm --outdir=build --out-extension:.js=.mjs --entry-names=[name]",
+    "build:all": "npm run typecheck && npm run build && npm run build:server",
+    "start": "node build/index.mjs",
+    "dev:server": "node --env-file=.env --import tsx server/index.ts",
+    "test:server": "node --import tsx --test scripts/test-server.ts",
+    "test:offline": "npm run test:server && npm run smoke:chat-stream && npm run smoke:knowledge && npm run smoke:prompt && npm run smoke:validator && npm run smoke:security && npm run smoke:agent-loop && npm run smoke:tracing"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.3.0",
@@ -35,6 +41,8 @@
     "@vitejs/plugin-react": "^5.1.0",
     "tsx": "^4.21.0",
     "typescript": "6.0.3",
-    "vite": "^7.2.7"
+    "vite": "^7.2.7",
+    "@types/node": "26.0.0",
+    "esbuild": "0.28.1"
   }
 }

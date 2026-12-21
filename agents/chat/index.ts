@@ -216,7 +216,7 @@ export async function onRequest(context: any) {
         const tools = getAgentTools(context, knowledge, env, signal);
         yield* runFinalAgentAnswer(env, systemPrompt, userInput, pastedImages, tools, context.sandbox, conversationId, tracer, signal, context);
       } catch (error) {
-        if (!signal?.aborted) logger.error(error);
+        if (!signal?.aborted) logger.error('agent failed', (error as Error)?.name);
         throw error;
       }
     },
@@ -541,7 +541,7 @@ async function judgeOffTopicWithTelemetry(message: string, env: AgentEnv, tracer
   } catch (error) {
     if (signal?.aborted || (error as Error)?.name === 'AbortError') throw error;
     // Fail open after the tracer has recorded the failed classification call.
-    logger.error('Failed to judge off-topic, defaulting to on-topic:', error);
+    logger.error('Failed to judge off-topic, defaulting to on-topic:', (error as Error)?.name);
     return false;
   }
 }

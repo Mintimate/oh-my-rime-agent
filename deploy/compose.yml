@@ -1,0 +1,26 @@
+name: oh-my-rime-agent
+services:
+  agent:
+    image: docker.cnb.cool/mintimate/rime/oh-my-rime-agent:latest
+    container_name: oh-my-rime-agent
+    user: "10001:10001"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,nosuid,nodev,noexec
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:9001:9001"
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 96
+    volumes:
+      - /etc/oh-my-rime-agent/agent.env:/run/secrets/agent.env:ro
+      - /srv/oh-my-rime-agent/data:/data
+    networks: [sandbox_gateway]
+networks:
+  sandbox_gateway:
+    external: true
+    name: dify-sandbox_local

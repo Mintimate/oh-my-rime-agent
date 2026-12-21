@@ -33,7 +33,7 @@ const RIME_YAML_PATTERN = /\.(custom|schema|dict)\.ya?ml$/i;
 export async function diagnoseUploadedRimeDirectory(
   rawFiles: unknown,
   sandbox: RimeSandbox | undefined,
-  conversationId: string,
+  _conversationId: string,
 ) {
   const { files, skipped } = normalizeUploadedFiles(rawFiles);
   if (files.length === 0) {
@@ -41,7 +41,7 @@ export async function diagnoseUploadedRimeDirectory(
   }
 
   const staticReport = buildStaticDirectoryReport(files, skipped);
-  const sandboxReport = await runSandboxDirectoryProbe(files, sandbox, conversationId);
+  const sandboxReport = await runSandboxDirectoryProbe(files, sandbox);
   const report = {
     ...staticReport,
     sandbox: sandboxReport,
@@ -173,7 +173,6 @@ function buildStaticDirectoryReport(files: UploadedRimeFile[], skipped: string[]
 async function runSandboxDirectoryProbe(
   files: UploadedRimeFile[],
   sandbox: RimeSandbox | undefined,
-  conversationId: string,
 ) {
   if (!sandbox?.runCode) {
     return {
@@ -183,7 +182,7 @@ async function runSandboxDirectoryProbe(
   }
 
   try {
-    const result = await sandbox.runCode(buildSandboxDirectoryProbeCode(files, conversationId), {
+    const result = await sandbox.runCode(buildSandboxDirectoryProbeCode(files), {
       language: 'python',
       timeout: 5,
     });
@@ -209,26 +208,17 @@ async function runSandboxDirectoryProbe(
   }
 }
 
-function buildSandboxDirectoryProbeCode(files: UploadedRimeFile[], conversationId: string): string {
-  const safeConversation = conversationId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80) || 'conversation';
+function buildSandboxDirectoryProbeCode(files: UploadedRimeFile[]): string {
   const payload = files.map((file) => ({
     path: file.path,
     content: file.content,
   }));
 
   return [
-    'import json, pathlib, re, shutil',
-    `base = pathlib.Path("/tmp/oh-my-rime-agent/${safeConversation}")`,
-    'if base.exists():',
-    '    shutil.rmtree(base)',
-    'base.mkdir(parents=True, exist_ok=True)',
+    'import json, re',
     `files = json.loads(${JSON.stringify(JSON.stringify(payload))})`,
     'diagnostics = []',
     'for item in files:',
-    '    rel = pathlib.PurePosixPath(item["path"])',
-    '    target = base.joinpath(*rel.parts)',
-    '    target.parent.mkdir(parents=True, exist_ok=True)',
-    '    target.write_text(item["content"], encoding="utf-8")',
     '    lines = item["content"].splitlines()',
     '    tabs = [i + 1 for i, line in enumerate(lines) if "\\t" in line]',
     '    first = next((i + 1 for i, line in enumerate(lines) if line.strip() and not line.strip().startswith("#")), None)',
@@ -240,11 +230,11 @@ function buildSandboxDirectoryProbeCode(files: UploadedRimeFile[], conversationI
     '        "tab_lines": tabs[:20],',
     '        "patch_lines": patch_lines[:20],',
     '    })',
-    'print(json.dumps({"root": str(base), "files": diagnostics}, ensure_ascii=False))',
+    'print(json.dumps({"files": diagnostics}, ensure_ascii=False))',
   ].join('\n');
 }
 
-function formatDirectoryDiagnosticSummary(report: ReturnType<typeof buildStaticDirectoryReport> & { sandbox: unknown }) {
+function formatDirectoryDiagnosticSummary(report: ReturnType<typeof buildStaticDirectoryReport> & { sandbox: Awaited<ReturnType<typeof runSandboxDirectoryProbe>> }) {
   const errors = report.issues.filter((issue) => issue.severity === 'error');
   const warnings = report.issues.filter((issue) => issue.severity === 'warning');
   const infos = report.issues.filter((issue) => issue.severity === 'info');
@@ -257,6 +247,9 @@ function formatDirectoryDiagnosticSummary(report: ReturnType<typeof buildStaticD
   return [
     'Uploaded Rime config files diagnostic:',
     `- Accepted files: ${report.fileCount}`,
+    report.sandbox.ok
+      ? `- Sandbox checks (line numbers): ${JSON.stringify(report.sandbox.results ?? []).slice(0, 800)}`
+      : '- Sandbox unavailable. Only static checks were performed.',
     `- Total analyzed text: ${report.totalChars} chars`,
     `- Important custom files: ${report.importantFiles.custom.join(', ') || '(none)'}`,
     `- Schema files: ${report.importantFiles.schema.slice(0, 12).join(', ') || '(none)'}`,
