@@ -44,7 +44,9 @@ git push origin v0.1.0
 
 ## iSrvd 自动部署
 
-在与沙箱同机的中控上使用 iSrvd 计划任务，依赖 Docker Compose v2 或更新版本、Python 3、PyYAML 和 flock。先确认 Docker 外部网络 `dify-sandbox_local` 连接到 `dify-sandbox-local:8194`，执行容器继续使用自己的隔离网络。
+在与沙箱同机的中控上使用 iSrvd 计划任务，依赖 Docker Compose v2 或更新版本、Python 3、PyYAML 和 flock。在宿主机创建名为 `nexus-net` 的用户自定义 Bridge 网络，并在 Caddy 和沙箱代理各自的 Compose 中声明该外部网络。Dify 执行容器只连接沙箱内部网络。
+
+Agent 通过 `http://dify-sandbox-local:8194` 调用沙箱。Caddy 的上游使用 `oh-my-rime-agent:9001`，宿主机仅在 `127.0.0.1:9001` 发布健康检查和维护入口。更新宿主机部署模板和脚本时，需同时更新 iSrvd 任务中对应的 SHA-256 校验值。
 
 1. 在仅管理员可写的 `/srv/isrvd/omr-agent-deploy` 放置本仓库 `deploy/compose.yml` 和 `deploy/reconcile.py`。部署脚本是受信任的宿主机代码，改动后需审核并单独更新。
 2. 首次将六个模型与知识库配置放入该目录的 `agent-runtime.env`，每行写一个 KEY=VALUE。脚本从本机 `/opt/dify-sandbox/config.yaml` 读取沙箱密钥，生成受保护的 `/etc/oh-my-rime-agent/agent.env`，完成后清除导入文件。不要把密钥粘贴进任务脚本。修改配置后再次导入即可。

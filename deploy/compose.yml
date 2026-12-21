@@ -19,8 +19,8 @@ services:
     volumes:
       - /etc/oh-my-rime-agent/agent.env:/run/secrets/agent.env:ro
       - /srv/oh-my-rime-agent/data:/data
-    networks: [sandbox_gateway]
+    networks: [nexus-net]
 networks:
-  sandbox_gateway:
+  nexus-net:
     external: true
-    name: dify-sandbox_local
+    name: nexus-net

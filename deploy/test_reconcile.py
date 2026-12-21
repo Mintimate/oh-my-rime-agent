@@ -64,6 +64,11 @@ class Deployment(unittest.TestCase):
     def test_stable_update(self):
         app.reconcile()
         self.assertIn(self.digest, self.cfg.read_text())
+        config = app.yaml.safe_load(self.cfg.read_text())
+        self.assertEqual(config['services']['agent']['networks'], ['nexus-net'])
+        self.assertEqual(config['networks']['nexus-net'], {'external': True, 'name': 'nexus-net'})
+        self.assertEqual(config['services']['agent']['ports'], ['127.0.0.1:9001:9001'])
+        self.assertIn(('network', 'inspect', 'nexus-net', '-f', '{{.Name}}'), self.calls)
         self.calls.clear()
         app.reconcile()
         self.assertFalse(any('up' in args for args in self.calls))

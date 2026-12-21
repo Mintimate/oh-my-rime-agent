@@ -90,7 +90,7 @@ def reconcile():
 
 
 def deploy():
-    docker('network', 'inspect', 'dify-sandbox_local', '-f', '{{.Name}}')
+    docker('network', 'inspect', 'nexus-net', '-f', '{{.Name}}')
     docker('pull', '--quiet', REPO + ':latest')
     info = json.loads(docker('image', 'inspect', REPO + ':latest'))[0]
     digest = next(d for d in info['RepoDigests'] if d.startswith(REPO + '@sha256:'))
