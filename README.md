@@ -30,26 +30,25 @@ curl -N http://127.0.0.1:9001/chat \
 
 当前单实例使用 SQLite，保留最近 10 批消息并按小时清理超过 7 天的记录。模型输入可能包含上传的配置摘要。存储卷按敏感数据保护。截图不写入会话历史。用户上传内容以字符串传入固定脚本，无任意代码执行 HTTP 接口。上游沙箱限制为 1 MiB 请求体，大于限制或执行失败时回退静态检查。
 
-## 发布
+## 在 CNB 发布和部署
 
-普通 push 保留仓库同步，不部署。CNB 构建 linux/amd64 镜像并运行离线测试与容器健康检查。通过后推送到 `docker.cnb.cool/mintimate/rime/oh-my-rime-agent`。
+普通 push 沿用 GitHub 同步。推送版本 Tag 后，CNB 构建并测试 linux/amd64 镜像，推送至 `docker.cnb.cool/mintimate/rime/oh-my-rime-agent`。只有在 [Tag 页面](https://cnb.cool/Mintimate/rime/oh-my-rime-agent/-/tags) 选择生产部署后才会更新 FlagShip。
 
-- `vX.Y.Z-rc.N` 发布试用版本和提交标签，不更新生产。
-- `vX.Y.Z` 发布正式版本、提交标签和 latest。只允许可信发布者创建版本标签，禁止覆盖已发布版本。
+| 操作 | 结果 |
+| --- | --- |
+| 推送 `vX.Y.Z-rc.N` | 生成候选版镜像和提交标签，生产部署会拒绝候选版 |
+| 推送 `vX.Y.Z` | 生成 `X.Y.Z`、`sha-<commit>` 和 `latest` 镜像标签，线上保持原版本 |
+| 选中已构建的正式 Tag，点击「部署」并选择 `production` | 校验镜像后，按摘要更新 `oh-my-rime-agent` 项目的 `agent` 服务 |
 
-```sh
-git tag -a v0.1.0 -m 'Release v0.1.0'
-git push origin v0.1.0
-```
+1. 将变更合入主干，给包含 `.cnb/tag_deploy.yml` 和部署流水线的提交打新的正式 Tag。CNB 读取该 Tag 的代码，已有旧 Tag 不会补上部署配置。不要移动或覆盖旧 Tag。
+2. 等待「Agent 镜像发布」成功。仓库管理员或负责人在所选 Tag 的部署页面确认生产发布。部署前检查镜像平台、版本、源提交并锁定摘要。部署串行执行，已有发布在进行时请等待其完成。
+3. 插件通过 iSrvd 更新指定服务的镜像，沿用服务器上的 Compose、环境配置、数据目录和网络。重建会短暂中断正在进行的对话。流水线最后通过公网 `/health` 核对版本。若健康检查失败，查看 iSrvd 部署记录和容器日志。需要回退时选择上一个可部署的正式 Tag，或在 iSrvd 中恢复历史配置。数据库不会随镜像回退。
 
-## iSrvd 自动部署
+### 运行环境与凭据
 
-在与沙箱同机的中控上使用 iSrvd 计划任务，依赖 Docker Compose v2 或更新版本、Python 3、PyYAML 和 flock。在宿主机创建名为 `nexus-net` 的用户自定义 Bridge 网络，并在 Caddy 和沙箱代理各自的 Compose 中声明该外部网络。Dify 执行容器只连接沙箱内部网络。
+- 初次安装时，以 `deploy/compose.yml` 为模板，使用已核实的镜像摘要，创建运行中的 `oh-my-rime-agent` 项目。项目目录为 `/srv/isrvd/container/oh-my-rime-agent`。提前创建 `./data` 并将属主设置为 `10001:10001`。迁移已有数据库时先暂停写入，用 SQLite 备份接口导出包含已提交 WAL 事务的副本，再检查完整性和属主。
+- 在 iSrvd 维护项目的 `.env`（0600），用 `env_file` 注入。模型、知识库、沙箱凭据均保留在服务器。限制面板和 Docker 访问权限。Caddy 通过外部网络 `nexus-net` 访问 `oh-my-rime-agent:9001`，Agent 通过 `http://dify-sandbox-local:8194` 访问代理。执行沙箱只接入内部网络。检查沙箱用 `docker exec oh-my-rime-agent node build/check-sandbox.mjs`。
+- 将 `OMR_ISRVD_TOKEN` 存入 `Mintimate/secret` 的 `oh-my-rime-agent-isrvd.yml`，仅授权本仓库、正式版本 Tag、`tag_deploy.production` 事件与指定摘要的部署插件。更新插件时同步更新密钥文件的 `allow_images`。专用账号需要 `GET /api/overview/version`、`GET /api/docker/containers` 和 `PUT /api/compose/docker/:name`。该重部署权限覆盖其他 Compose 项目，须保护版本 Tag 和流水线变更，令牌到期前需轮换。
+- 原 `deploy/reconcile.py` 依赖轮询 `latest`，切换后保持停用，避免覆盖手动选定的生产版本。
 
-Agent 通过 `http://dify-sandbox-local:8194` 调用沙箱。Caddy 的上游使用 `oh-my-rime-agent:9001`，健康检查在容器内执行。无需向宿主机发布 9001。更新宿主机部署模板和脚本时，需同时更新 iSrvd 任务中对应的 SHA-256 校验值。
-
-1. 在仅管理员可写的 `/srv/isrvd/omr-agent-deploy` 放置本仓库 `deploy/compose.yml` 和 `deploy/reconcile.py`。部署脚本是受信任的宿主机代码，改动后需审核并单独更新。
-2. 首次将六个模型与知识库配置放入该目录的 `agent-runtime.env`，每行写一个 KEY=VALUE。脚本从本机 `/opt/dify-sandbox/config.yaml` 读取沙箱密钥，生成项目目录下的 `.env`（0600），完成后清除导入文件。也可以在 iSrvd 的项目编辑器中维护完整的八项配置并重建。Compose 使用 `env_file: .env` 注入运行环境。能查看容器详情的管理员可能看到变量值，请限制面板和 Docker 的访问权限。
-3. 创建 iSrvd Shell 任务，执行 `python3 /srv/isrvd/omr-agent-deploy/reconcile.py`，首次手动运行，之后每 5 分钟检查一次。主控不向 CNB 发放管理令牌。仅拉取更高的正式版，按镜像摘要更新 `/srv/isrvd/container/oh-my-rime-agent/compose.yml`。项目通过 Compose 标签在 iSrvd 内管理。
-4. `./data:/data` 对应 `/srv/isrvd/container/oh-my-rime-agent/data`。脚本在部署前创建目录并设置属主为 10001:10001。首次直接用 iSrvd 部署时需要提前创建该目录。迁移旧版时先暂停写入，用 SQLite 备份接口将 `/srv/oh-my-rime-agent/data/agent.sqlite` 连同已提交的 WAL 事务迁入新目录，检查数据库完整性和属主后再重建。公网接入前应配置 HTTPS、访问控制和限流。
-5. 用 `docker inspect -f '{{.State.Health.Status}}' oh-my-rime-agent` 和 `docker exec oh-my-rime-agent node build/check-sandbox.mjs` 检查状态。面板创建的容器可能无法被 Compose CLI 识别。升级时脚本会先停止并保留这类旧容器，单独启动新容器，验证通过后再移除旧容器。升级失败会尝试恢复旧版，数据库不随镜像回退。核对日志、修复故障后再清除 `failed-digest` 或发布更高版本。
+配置参考 [CNB 自定义部署流程](https://docs.cnb.cool/zh/build/deploy.html) 和 [iSrvd 部署插件](https://cnb.cool/bring/tools/isrvddeploy)。

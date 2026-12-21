@@ -13,12 +13,42 @@
           password: ${GIT_ACCESS_TOKEN}
           force: true
 
+.deploy-production: &deploy-production
+  - name: 部署 Agent 到 FlagShip
+    lock:
+      key: oh-my-rime-agent-production
+      wait: false
+    services:
+      - docker
+    stages:
+      - name: 校验正式版 Tag 与已构建的镜像
+        script: sh .cnb/deploy.sh prepare
+        exports:
+          image_tag: OMR_IMAGE_TAG
+      - name: 更新 iSrvd 中的 agent 服务
+        imports:
+          - https://cnb.cool/Mintimate/secret/-/blob/main/oh-my-rime-agent-isrvd.yml
+        image: docker.cnb.cool/bring/tools/isrvddeploy@sha256:ab1add6fb458393b2c0d06f5b1deaa72e1233c4e2d00ab8b945e203a3a3e72c6
+        settings:
+          api_url: https://srv.mintimate.cn
+          api_token: $OMR_ISRVD_TOKEN
+          container: oh-my-rime-agent
+          service_name: agent
+          registry: $CNB_DOCKER_REGISTRY
+          image: $CNB_REPO_SLUG_LOWERCASE
+          tag: $OMR_IMAGE_TAG
+          image_prune: "false"
+      - name: 确认公网服务已运行所选版本
+        script: sh .cnb/deploy.sh verify
+
 $:
   push: *sync-to-github
   tag_push: *sync-to-github
+  tag_deploy.production: *deploy-production
 
 # Only version tags build images. CNB matches v* before the $ fallback.
 "v*":
+  tag_deploy.production: *deploy-production
   tag_push:
     - *sync-job
     - name: Agent 镜像发布
