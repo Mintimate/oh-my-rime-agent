@@ -1,5 +1,5 @@
-// Use the Makers-injected tracer so manual spans share the platform trace.
-// Optional methods also allow direct smoke tests without the Makers runtime.
+// Use the request tracer so manual spans share the platform trace.
+// Optional methods also allow direct smoke tests without the host runtime.
 export type TraceAttributes = Record<string, string | number | boolean>;
 
 export interface TraceSpan {
@@ -36,7 +36,7 @@ export function recordTraceError(span: TraceSpan | undefined, error: unknown) {
     span?.recordException?.(err);
     span?.setStatus?.({ code: 2, message: err.message });
   } catch {
-    // Makers versions exposing only attributes still retain the error details.
+    // Tracers exposing only attributes still retain the error details.
   }
 }
 

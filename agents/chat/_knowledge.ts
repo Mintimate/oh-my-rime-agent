@@ -147,13 +147,11 @@ function buildKnowledgeLogPayload(
 ) {
   return {
     source: meta.source,
-    conversation_id: meta.conversationId,
     query_chars: query.length,
     available: result.available,
     hit_count: result.hits.length,
     warning: result.warning,
     duration_ms: durationMs,
-    hits: result.hits.slice(0, MAX_OBSERVED_KB_HITS).map((hit, index) => hitToObservation(hit, index + 1)),
   };
 }
 

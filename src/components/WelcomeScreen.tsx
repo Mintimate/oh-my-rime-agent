@@ -32,7 +32,7 @@ export function WelcomeScreen({ onPrompt }: { onPrompt: (prompt: string) => void
     <details className="welcome-resources"><summary>查看文档与教程</summary><div>
       <a href="https://www.mintimate.cc" target="_blank" rel="noreferrer">官方文档</a>
       <a href="https://space.bilibili.com/355567627" target="_blank" rel="noreferrer">作者 B 站</a>
-      <a href="https://www.mintimate.cn/2026/06/23/edgeOneMakersOhMyRimeAgent/" target="_blank" rel="noreferrer">复刻 / 部署教程</a>
+      <a href="https://cnb.cool/Mintimate/rime/oh-my-rime-agent" target="_blank" rel="noreferrer">复刻 / 部署教程</a>
     </div></details>
   </div>;
 }

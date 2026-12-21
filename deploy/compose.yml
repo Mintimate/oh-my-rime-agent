@@ -1,0 +1,26 @@
+name: oh-my-rime-agent
+services:
+  agent:
+    image: docker.cnb.cool/mintimate/rime/oh-my-rime-agent:latest
+    container_name: oh-my-rime-agent
+    user: "10001:10001"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,nosuid,nodev,noexec
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 96
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    networks:
+      - nexus-net
+networks:
+  nexus-net:
+    external: true
+    name: nexus-net

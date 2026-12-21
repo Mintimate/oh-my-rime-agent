@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { OpenAIChatCompletionsModel } from '@openai/agents';
 
-const DEFAULT_MODEL = '@makers/deepseek-v4-flash';
+const DEFAULT_MODEL = 'deepseek-v4-flash';
 
 export interface AgentEnv {
   AI_GATEWAY_API_KEY: string;
@@ -40,7 +40,7 @@ export function resolveGatewayModelName(env: AgentEnv): string {
 }
 
 // Preserve the low-latency, non-thinking flow with each model's native API.
-// Makers DeepSeek does not use Qwen's chat_template_kwargs parameter.
+// The DeepSeek and Qwen gateways use different fields for thinking mode.
 export function gatewayThinkingSettings(env: AgentEnv): Record<string, unknown> {
   const model = resolveGatewayModelName(env).toLowerCase();
   if (model.includes('deepseek')) return { thinking: { type: 'disabled' } };

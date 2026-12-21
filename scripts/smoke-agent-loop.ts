@@ -8,7 +8,7 @@ import { TURN_LIMIT_REPLY } from '../agents/chat/_run-policy';
 // below, so this regression needs neither .env nor credentials nor a network.
 setTracingDisabled(true);
 
-const MODEL = '@makers/deepseek-v4-flash';
+const MODEL = 'deepseek-v4-flash';
 const MESSAGE = '我想使用自然码双拼，请告诉我如何在当前客户端中配置，并保留全拼方案。';
 const SEARCH_QUERY = '自然码双拼 double_pinyin 保留全拼';
 const ANSWER = '可以同时保留自然码双拼和全拼方案。请先确认你使用的 Rime 客户端，再按已有文档检查方案列表并重新部署。';

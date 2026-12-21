@@ -5,10 +5,10 @@ import { createRimeTools } from '../agents/chat/_tools';
 import { gatewayThinkingSettings, getAgentEnv, resolveGatewayModelName } from '../agents/_model';
 
 // Exercise the real Agents SDK and request handler without credentials or network.
-// The Makers tracer below is independent of the SDK's OpenAI trace exporter.
+// The request tracer below is independent of the SDK's OpenAI trace exporter.
 setTracingDisabled(true);
 
-const MODEL = '@makers/deepseek-v4-flash';
+const MODEL = 'deepseek-v4-flash';
 const FIRST_DELTA = '这是一段测试回答';
 const env = {
   AI_GATEWAY_API_KEY: 'offline-test-key',
@@ -20,10 +20,10 @@ const env = {
 
 const normalizedEnv = getAgentEnv({
   AI_GATEWAY_API_KEY: ' offline-test-key ',
-  AI_GATEWAY_BASE_URL: ' https://ai-gateway.edgeone.link/v1/chat/completions/ ',
+  AI_GATEWAY_BASE_URL: ' https://gateway.invalid/v1/chat/completions/ ',
   AI_GATEWAY_MODEL: ' ',
 });
-assert.equal(normalizedEnv.AI_GATEWAY_BASE_URL, 'https://ai-gateway.edgeone.link/v1');
+assert.equal(normalizedEnv.AI_GATEWAY_BASE_URL, 'https://gateway.invalid/v1');
 assert.equal(normalizedEnv.AI_GATEWAY_API_KEY, 'offline-test-key');
 assert.equal(resolveGatewayModelName(normalizedEnv), MODEL);
 assert.deepEqual(gatewayThinkingSettings(normalizedEnv), { thinking: { type: 'disabled' } });

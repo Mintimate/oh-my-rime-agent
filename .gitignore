@@ -11,3 +11,11 @@ coverage/
 
 # AI
 .agents/
+
+/build/
+/data/
+/deploy/data/
+.env.*.local
+.claude/
+agent-runtime.env
+agent.env
