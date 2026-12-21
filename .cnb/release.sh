@@ -20,8 +20,6 @@ until docker exec "$cid" node -e 'fetch("http://127.0.0.1:9001/health").then(asy
   sleep 1
 done
 docker push "$image"
-docker tag "$image" "$repo:sha-$CNB_COMMIT"
-docker push "$repo:sha-$CNB_COMMIT"
 case "$version" in
   *-rc.*) echo 'RC published without production promotion' ;;
   *) docker tag "$image" "$repo:latest"; docker push "$repo:latest" ;;

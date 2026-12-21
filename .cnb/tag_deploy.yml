@@ -1,0 +1,7 @@
+environments:
+  - name: production
+    description: 将所选正式版部署到上海 FlagShip 的 oh-my-rime-agent
+    permissions:
+      roles: [master, owner]
+    env:
+      tag_name: $CNB_BRANCH
